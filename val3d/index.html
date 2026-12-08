@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>VAL 206 — Métro automatique · Ligne 1 · 3D</title>
+<meta name="description" content="Simulation 3D temps réel du métro automatique VAL 206 sur la ligne 1 du métro de Lille : 4 stations, 5 rames, portes palières et rebroussements.">
+<link rel="preconnect" href="fonts.googleapis.com">
+<style>
+  :root{
+    --ink:#0d1116; --ink2:#141a21; --line:#26313c;
+    --accent:#f0c419; --accent2:#e8b800;
+    --green:#1a4923; --red:#be3533;
+    --txt:#e8ecef; --dim:#93a1ae;
+    --shadow:0 18px 50px rgba(0,0,0,.55);
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-user-select:none;user-select:none}
+  html,body{height:100%;overflow:hidden;background:#05070a;color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  #scene{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+
+  /* ─── HUD ─── */
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:10;
+    transition:opacity .3s}
+  #hud > *{pointer-events:auto}
+  #hud.mini .panel{opacity:.18}
+  #hud.mini .panel:hover{opacity:1}
+  .panel{
+    position:absolute;background:linear-gradient(180deg,rgba(16,22,29,.93),rgba(11,15,20,.96));
+    border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);
+    backdrop-filter:blur(9px);transition:opacity .25s
+  }
+
+  /* top bar */
+  #top{top:14px;left:14px;right:14px;display:flex;align-items:center;gap:14px;
+    padding:10px 14px;position:absolute}
+  .brand{display:flex;align-items:center;gap:11px}
+  .badge{width:34px;height:34px;border-radius:9px;background:var(--accent);color:#111;
+    display:grid;place-items:center;font-weight:800;font-size:19px;letter-spacing:-.5px;
+    box-shadow:0 0 0 1px rgba(0,0,0,.35),inset 0 -2px 0 rgba(0,0,0,.15)}
+  .brand h1{font-size:15px;font-weight:750;letter-spacing:.2px;line-height:1.1}
+  .brand p{font-size:10.5px;color:var(--dim);letter-spacing:.4px;text-transform:uppercase}
+  #clock{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:20px;font-weight:700;
+    letter-spacing:1px;color:#fff;text-shadow:0 0 18px rgba(240,196,25,.35)}
+  .grow{flex:1}
+  .clockwrap{display:flex;flex-direction:column;align-items:flex-end}
+  .clockwrap small{font-size:9.5px;color:var(--dim);text-transform:uppercase;letter-spacing:1px}
+
+  /* main left panel */
+  #dash{top:84px;left:14px;width:300px;padding:14px}
+  .k{font-size:10px;text-transform:uppercase;letter-spacing:1.2px;color:var(--dim);margin-bottom:3px}
+  .trainline{display:flex;align-items:baseline;gap:8px}
+  .trainline b{font-size:26px;letter-spacing:-.5px}
+  .trainline span{font-size:11px;color:var(--accent);border:1px solid rgba(240,196,25,.4);
+    padding:2px 7px;border-radius:6px;background:rgba(240,196,25,.1)}
+  .nextstop{margin-top:11px;padding-top:11px;border-top:1px solid var(--line)}
+  .nextstop b{font-size:16px;font-weight:650}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}
+  .cell{background:#0b1016;border:1px solid #1d2630;border-radius:9px;padding:8px 9px}
+  .cell .k{margin-bottom:2px}
+  .cell .val{font-size:13.5px;font-weight:650;font-family:ui-monospace,Menlo,monospace}
+  .val.open{color:#4bd07a}.val{color:#d8e0e6}
+
+  /* speed gauge */
+  .gauge{position:relative;margin:12px auto 0;width:150px;height:88px}
+  .gauge svg{width:150px;height:88px;overflow:visible}
+  .gauge .bg{fill:none;stroke:#1e2833;stroke-width:9;stroke-linecap:round}
+  .gauge .fg{fill:none;stroke:url(#gaugeGrad);stroke-width:9;stroke-linecap:round;
+    stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .18s linear}
+  .gauge .num{position:absolute;left:0;right:0;bottom:2px;text-align:center}
+  .gauge .num b{font-size:30px;font-family:ui-monospace,Menlo,monospace;letter-spacing:-1px}
+  .gauge .num small{font-size:10px;color:var(--dim);display:block;letter-spacing:1.5px;margin-top:-4px}
+
+  /* fleet */
+  #fleetPanel{top:84px;right:14px;width:250px;padding:11px}
+  #fleetPanel h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--dim);
+    margin:2px 4px 8px;display:flex;justify-content:space-between}
+  #fleetList{display:flex;flex-direction:column;gap:5px}
+  .fleet-btn{display:grid;grid-template-columns:9px 1fr;grid-template-rows:auto auto;
+    grid-column-gap:9px;text-align:left;background:#0c1118;border:1px solid #1c2530;
+    border-radius:9px;padding:7px 9px;color:var(--txt);cursor:pointer;transition:.15s;font:inherit}
+  .fleet-btn:hover{background:#111a23;border-color:#2a3846}
+  .fleet-btn .dot{width:8px;height:8px;border-radius:50%;background:#3f4b57;margin-top:5px;
+    grid-row:1/3;align-self:start;box-shadow:0 0 0 3px rgba(63,75,87,.18)}
+  .fleet-btn b{font-size:12.5px;font-weight:700;letter-spacing:.3px}
+  .fleet-btn i{font-size:9.5px;color:var(--dim);font-style:normal;grid-column:2;
+    font-family:ui-monospace,Menlo,monospace}
+  .fleet-btn.dwel .dot{background:#f0c419;box-shadow:0 0 0 3px rgba(240,196,25,.18)}
+  .fleet-btn.rev .dot{background:#e07b39;box-shadow:0 0 0 3px rgba(224,123,57,.18)}
+  .fleet-btn.sel{background:#16212c;border-color:#3c4c5c;box-shadow:inset 0 0 0 1px rgba(240,196,25,.35)}
+
+  /* cameras + controls */
+  #controls{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;
+    display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:14px}
+  .cbtn{background:#0e151d;border:1px solid #202b36;color:#c6d2dc;border-radius:8px;
+    padding:7px 11px;font-size:11.5px;font-weight:600;cursor:pointer;transition:.15s;
+    letter-spacing:.2px;font-family:inherit}
+  .cbtn:hover{background:#16212c;border-color:#33455a}
+  .cbtn.on{background:rgba(240,196,25,.16);border-color:rgba(240,196,25,.55);color:#ffe27a}
+  .cbtn .kb{display:inline-block;margin-right:6px;padding:0 4px;border-radius:3px;background:#1a232d;
+    border:1px solid #2c3a47;color:#8fa2b0;font:600 9.5px ui-monospace,monospace}
+  .sep{width:1px;height:22px;background:#243040;margin:0 3px}
+  .round{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;
+    background:#0e151d;border:1px solid #202b36;color:#cfdae3;cursor:pointer;font-size:13px;
+    font-family:inherit;transition:.15s}
+  .round:hover{background:#16212c}
+  .round.on{background:rgba(75,208,122,.15);border-color:rgba(75,208,122,.5);color:#8ef2b1}
+
+  /* viseur + invitation + aide de jeu */
+  #crosshair{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;
+    border-radius:50%;background:rgba(255,255,255,.75);box-shadow:0 0 0 1.5px rgba(0,0,0,.45);
+    pointer-events:none;transition:opacity .2s}
+  #crosshair.hide{opacity:0}
+  #prompt{position:absolute;left:50%;bottom:104px;transform:translateX(-50%) translateY(8px);
+    padding:9px 16px;border-radius:10px;background:rgba(12,17,22,.92);border:1px solid var(--line);
+    color:#f2f6f9;font-size:12.5px;letter-spacing:.3px;opacity:0;pointer-events:none;
+    transition:opacity .18s,transform .18s;box-shadow:var(--shadow);z-index:13}
+  #prompt.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  #prompt b{color:var(--accent);font-weight:700}
+  #hints{position:absolute;right:14px;bottom:88px;width:212px;padding:10px 12px;font-size:10.5px;
+    line-height:1.75;color:#9fb0bd}
+  #hints b{color:#dfe8ee;font-weight:600}
+  #hints kbd{display:inline-block;min-width:16px;text-align:center;padding:1px 5px;border-radius:4px;
+    background:#1b242e;border:1px solid #2c3a47;color:#cfdae3;font-family:ui-monospace,monospace;font-size:10px}
+  #hints h3{font-size:9.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--dim);
+    margin-bottom:6px;font-weight:600}
+  #toasts{position:absolute;left:50%;top:150px;transform:translateX(-50%);display:flex;
+    flex-direction:column;gap:6px;align-items:center;pointer-events:none;z-index:14}
+  .toast{padding:8px 15px;border-radius:9px;background:rgba(26,73,35,.92);border:1px solid rgba(120,220,150,.35);
+    color:#dff7e6;font-size:12px;transition:opacity .5s,transform .5s}
+  .toast.out{opacity:0;transform:translateY(-8px)}
+  #rideInfo{position:absolute;left:50%;transform:translateX(-50%);top:96px;display:none;
+    align-items:center;gap:10px;padding:7px 14px;border-radius:9px;
+    background:rgba(12,17,22,.9);border:1px solid var(--line);font-size:12px;color:#dce6ed;z-index:13}
+  #rideInfo b{color:var(--accent);letter-spacing:.4px}
+  #rideInfo span{color:#9fb0bd;font-size:10.5px;text-transform:uppercase;letter-spacing:.8px}
+
+  /* bandeau d'annonce */
+  #banner{position:absolute;left:50%;top:84px;transform:translate(-50%,-14px);opacity:0;
+    display:flex;align-items:center;gap:12px;padding:10px 18px;border-radius:12px;
+    background:linear-gradient(180deg,rgba(20,27,35,.96),rgba(12,17,22,.97));
+    border:1px solid var(--line);box-shadow:var(--shadow);transition:opacity .35s,transform .35s;
+    pointer-events:none;z-index:12}
+  #banner.show{opacity:1;transform:translate(-50%,0)}
+  #banner b{font-size:15px;letter-spacing:.3px;color:#fff;font-weight:700}
+  #banner span{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.9px;
+    border-left:1px solid var(--line);padding-left:12px}
+
+  /* log */
+  #logPanel{left:14px;bottom:16px;width:300px;padding:10px 12px}
+  #logPanel h2{font-size:9.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+  #logList{list-style:none;display:flex;flex-direction:column;gap:4px}
+  #logList li{font-size:10.5px;color:#a8b6c2;background:#0b1016;border-left:2px solid var(--accent);
+    padding:4px 7px;border-radius:0 5px 5px 0;line-height:1.35}
+  #logList li:first-child{color:#e6eef4;border-left-color:#4bd07a}
+
+  /* loader */
+  #loader{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 40%,#111820,#05070a 70%);
+    z-index:50;display:grid;place-items:center;transition:opacity .55s}
+  #loader.hidden{opacity:0;pointer-events:none}
+  .loadbox{width:min(460px,86vw);text-align:center}
+  .loadbox .logo{font-size:44px;font-weight:800;letter-spacing:-1.5px;color:#fff}
+  .loadbox .logo em{color:var(--accent);font-style:normal}
+  .loadbox p{font-size:12px;color:var(--dim);margin:8px 0 22px;letter-spacing:.3px}
+  .bar{height:3px;background:#1a222c;border-radius:3px;overflow:hidden}
+  #loaderBar{height:100%;width:0;background:linear-gradient(90deg,#e8b800,#ffe27a);
+    transition:width .3s ease;box-shadow:0 0 14px rgba(240,196,25,.6)}
+  #loaderTxt{font-size:10.5px;color:#6f7f8d;margin-top:12px;font-family:ui-monospace,Menlo,monospace}
+  .loadbox .err{color:#ff9d6e;font-size:11.5px;margin-top:10px;line-height:1.5}
+
+  /* badge « béta » */
+  .tag{position:absolute;right:14px;bottom:16px;font-size:10px;color:#5c6b78;
+    letter-spacing:.6px;text-transform:uppercase}
+
+  @media (max-width:900px){
+    #dash{width:236px;padding:11px;top:74px}
+    #fleetPanel{display:none}
+    #logPanel{display:none}
+    .brand p{display:none}
+    #clock{font-size:16px}
+    #controls{gap:5px;padding:7px}
+    .cbtn{padding:6px 8px;font-size:10.5px}
+  }
+  @media (max-width:620px){
+    #dash{width:190px}
+    .gauge{width:120px}.gauge svg{width:120px;height:70px}
+    .gauge .num b{font-size:24px}
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="hud">
+  <!-- barre supérieure -->
+  <div id="top" class="panel">
+    <div class="brand">
+      <div class="badge">1</div>
+      <div>
+        <h1>Métro automatique — VAL 206</h1>
+        <p>Ligne 1 · 4 Cantons ↔ Hôtel de Ville</p>
+      </div>
+    </div>
+    <div class="grow"></div>
+    <div class="clockwrap">
+      <small>heure de service</small>
+      <div id="clock">05:32:00</div>
+    </div>
+  </div>
+
+  <!-- tableau de bord de la rame suivie -->
+  <div id="dash" class="panel">
+    <div id="you">
+      <div class="k">Vous</div>
+      <div class="trainline"><b id="youName">Sur le quai</b><span>voyageur</span></div>
+      <div class="nextstop">
+        <div class="k">Lieu</div>
+        <b id="youNext">4 Cantons</b>
+      </div>
+    </div>
+    <div style="height:1px;background:var(--line);margin:11px 0 9px"></div>
+    <div class="k">Rame suivie</div>
+    <div class="trainline"><b id="trainName">R01</b><span>VAL 206</span></div>
+    <div class="nextstop">
+      <div class="k">Prochaine station</div>
+      <b id="nextStation">4 Cantons</b>
+    </div>
+    <div class="gauge">
+      <svg viewBox="0 0 150 88">
+        <defs>
+          <linearGradient id="gaugeGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#4bd07a"/>
+            <stop offset=".55" stop-color="#f0c419"/>
+            <stop offset="1" stop-color="#e2603c"/>
+          </linearGradient>
+        </defs>
+        <path class="bg" d="M14,80 A61,61 0 0 1 136,80"/>
+        <path id="speedGauge" class="fg" d="M14,80 A61,61 0 0 1 136,80" pathLength="1" stroke-dashoffset="1"/>
+      </svg>
+      <div class="num"><b id="speedVal">0</b><small>KM/H</small></div>
+    </div>
+    <div class="grid2">
+      <div class="cell"><div class="k">État</div><div class="val" id="stateVal">En ligne</div></div>
+      <div class="cell"><div class="k">Portes</div><div class="val" id="doorVal">Fermées</div></div>
+    </div>
+    <div class="cell" style="margin-top:9px">
+      <div class="k">Position / section</div><div class="val" id="metaVal">Viaduc · 0 m</div>
+    </div>
+  </div>
+
+  <div id="rideInfo"><b>R01</b><span>en ligne</span></div>
+  <div id="crosshair"></div>
+  <div id="prompt"></div>
+  <div id="toasts"></div>
+  <div id="hints" class="panel">
+    <h3>Commandes</h3>
+    <b><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd></b> / <kbd>WASD</kbd> marcher<br>
+    <b><kbd>Maj</kbd></b> courir · <b><kbd>Espace</kbd></b> pause<br>
+    <b><kbd>E</kbd></b> monter / descendre<br>
+    <b>clic</b> regarder · <b>molette</b> zoom<br>
+    <b><kbd>F</kbd></b> vue épaule · <b><kbd>L</kbd></b> lampe
+  </div>
+
+  <!-- flotte -->
+  <div id="fleetPanel" class="panel">
+    <h2><span>En service</span><span>5 rames</span></h2>
+    <div id="fleetList"></div>
+  </div>
+
+  <!-- journal -->
+  <div id="logPanel" class="panel">
+    <h2>Journal d’exploitation</h2>
+    <ul id="logList"><li>Démarrage du service commercial</li></ul>
+  </div>
+
+  <!-- contrôles -->
+  <div id="controls" class="panel">
+    <button class="cbtn on" data-cam="person"><span class="kb">G</span>Jeu</button>
+    <button class="cbtn" data-cam="person3"><span class="kb">F</span>Épaule</button>
+    <div class="sep"></div>
+    <button class="cbtn" data-cam="chase">Poursuite</button>
+    <button class="cbtn" data-cam="cab">Cabine</button>
+    <button class="cbtn" data-cam="side">Latérale</button>
+    <button class="cbtn" data-cam="platform">Quai</button>
+    <button class="cbtn" data-cam="aerial">Aérienne</button>
+    <button class="cbtn" id="btnFree">Libre</button>
+    <div class="sep"></div>
+    <button class="round" id="speedDown" title="Ralentir le temps">−</button>
+    <span id="timeScale" style="font:600 11px ui-monospace,monospace;color:#9fb0bd;min-width:30px;text-align:center">×1</span>
+    <button class="round" id="speedUp" title="Accélérer le temps">+</button>
+    <div class="sep"></div>
+    <button class="round" id="btnPause" title="Pause (espace)">❚❚</button>
+    <button class="round" id="btnSound" title="Son">♪</button>
+    <button class="round" id="btnHud" title="Masquer l’interface">◻</button>
+  </div>
+
+  <div id="banner"></div>
+
+  <div class="tag">VAL 206 · 25,84 m · 2,06 m · 3,25 m · 12 portes</div>
+</div>
+
+<div id="loader">
+  <div class="loadbox">
+    <div class="logo">VAL<em>3D</em></div>
+    <p>Métro automatique VAL 206 — ligne 1, secteur Villeneuve-d’Ascq</p>
+    <div class="bar"><div id="loaderBar"></div></div>
+    <div id="loaderTxt">Initialisation…</div>
+  </div>
+</div>
+
+<script>
+  // filet de sécurité : si le moteur ne démarre pas (WebGL indisponible, etc.),
+  // on masque l'écran de chargement et on affiche la raison
+  window.__val3dBoot = false;
+  setTimeout(() => {
+    const l = document.getElementById('loader');
+    if (!window.__val3dBoot && l && !l.classList.contains('hidden')) {
+      const t = document.getElementById('loaderTxt');
+      if (t && t.textContent.indexOf('Erreur') < 0) {
+        t.classList.add('err');
+        t.textContent = 'Démarrage plus long que prévu — le rendu 3D est en cours d’initialisation…';
+      }
+    }
+  }, 12000);
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
