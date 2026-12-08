@@ -375,7 +375,7 @@ function materialsFor(carNumber, fleetNo) {
     color: C.interiorWall, roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide,
   }));
   m.ceiling = mat('ceil', () => new THREE.MeshStandardMaterial({ color: C.ceiling, roughness: 0.7 }));
-  m.floor = mat('floor', () => new THREE.MeshStandardMaterial({ map: trainFloorTex(), roughness: 0.34, metalness: 0.06 }));
+  m.floor = mat('floor', () => new THREE.MeshStandardMaterial({ map: trainFloorTex(), roughness: 0.52, metalness: 0.04 }));
   m.seat = mat('seat', () => new THREE.MeshStandardMaterial({ map: seatFabricTex(C.seatTeal), roughness: 0.8 }));
   m.seatShell = mat('seatshell', () => new THREE.MeshStandardMaterial({ color: 0x5a6a6c, roughness: 0.5, metalness: 0.3 }));
   m.pole = mat('pole', () => new THREE.MeshStandardMaterial({ color: 0xb8bcbc, roughness: 0.26, metalness: 0.92 }));
@@ -1038,6 +1038,11 @@ function buildInterior(m) {
     const up = new THREE.Mesh(new THREE.BoxGeometry(L - 0.12, 0.12, 0.025), m.interiorWall);
     up.position.set(0, 2.79, s * (halfInt - 0.012));
     g.add(up);
+    // joue de pavillon cintrée (raccord paroi / plafond, comme sur les VAL)
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(L - 0.12, 0.34, 0.03), m.interiorWall);
+    cheek.position.set(0, 2.62, s * (halfInt - 0.055));
+    cheek.rotation.x = s * 0.62;
+    g.add(cheek);
   });
 
   // banquettes longitudinales, interrompues aux portes
@@ -1147,10 +1152,22 @@ export function buildCar({ carNumber = 'M1', fleetNo = 'H71' } = {}) {
   const backPanel = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.12, 1.78), m.header);
   backPanel.position.set(-HALF + 0.03, 1.86, 0);
   car.add(backPanel);
-  // porte d'intercirculation (verrouillée en service, comme sur les VAL 206)
-  const gangwayDoor = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.86, 0.62), m.steel);
-  gangwayDoor.position.set(-HALF + 0.02, 1.83, 0);
-  car.add(gangwayDoor);
+  // intercirculation : passage libre entre les deux motrices (coursive
+  // intérieure praticable par le voyageur)
+  const frameT = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 1.34), m.steel);
+  frameT.position.set(-HALF + 0.02, 1.82 + 0.96, 0);
+  car.add(frameT);
+  [-1, 1].forEach(sg => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.86, 0.10), m.steel);
+    post.position.set(-HALF + 0.02, 1.82, sg * 0.62);
+    car.add(post);
+  });
+  // paroi intérieure du fond de caisse percée (côté coursive)
+  [-1, 1].forEach(sg => {
+    const w = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.9, (1.80 - 1.24) / 2), m.interiorWall);
+    w.position.set(-HALF + 0.06, 1.85, sg * (0.62 + (1.80 - 1.24) / 4));
+    car.add(w);
+  });
   const ribGeos = [];
   for (let i = 0; i < 3; i++) {
     const g2 = new THREE.BoxGeometry(0.05, 2.14, 1.80);
@@ -1212,6 +1229,18 @@ export function buildTrain({ fleetNo = 'H71', number = 1 } = {}) {
   carB.rotation.y = Math.PI;
   carB.position.x = -offset;
   rame.add(carB);
+
+  // soufflet d'intercirculation entre les deux motrices (visible depuis le quai)
+  const m = carA.userData.materials;
+  const bellowsRibs = [];
+  for (let i = 0; i < 6; i++) {
+    const g2 = new THREE.BoxGeometry(0.06, 2.05, 2.26);
+    g2.translate(-0.16 + i * 0.065, 1.86, 0);
+    bellowsRibs.push(g2);
+  }
+  const bellows = new THREE.Mesh(mergeGeos(bellowsRibs), m.seal);
+  bellows.position.x = 0;
+  rame.add(bellows);
 
   rame.userData.cars = [carA, carB];
   rame.userData.wheels = [...carA.userData.wheels, ...carB.userData.wheels];

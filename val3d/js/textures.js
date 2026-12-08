@@ -50,17 +50,21 @@ export function trainFloorTex() {
     const S = 512;
     const c = makeCanvas(S, S);
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#7f8489'; ctx.fillRect(0, 0, S, S);
+    // lino gris-bleu du VAL 206, semis de granulats fins
+    ctx.fillStyle = '#6d737a'; ctx.fillRect(0, 0, S, S);
     const rand = mulberry32(3);
-    for (let i = 0; i < 9000; i++) {
-      const x = rand() * S, y = rand() * S, r = rand() * 1.7 + 0.3;
-      const v = 110 + rand() * 70;
+    for (let i = 0; i < 14000; i++) {
+      const x = rand() * S, y = rand() * S, r = rand() * 1.3 + 0.2;
+      const v = 88 + rand() * 62;
       ctx.fillStyle = `rgba(${v},${v + 3},${v + 6},${0.35 + rand() * 0.4})`;
       ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
     }
     // joints de lino (lés de 1 m)
-    ctx.strokeStyle = 'rgba(40,44,48,0.30)'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(32,36,40,0.45)'; ctx.lineWidth = 2;
     for (let i = 0; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(i * S / 2, 0); ctx.lineTo(i * S / 2, S); ctx.stroke(); }
+    // bande podotactile continue au centre de la coursive
+    ctx.fillStyle = 'rgba(150,158,164,0.35)';
+    ctx.fillRect(S * 0.44, 0, S * 0.12, S);
     // taches d'usure
     for (let i = 0; i < 20; i++) {
       const x = rand() * S, y = rand() * S, r = 20 + rand() * 70;
