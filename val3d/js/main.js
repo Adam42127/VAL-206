@@ -6,7 +6,9 @@ import * as THREE from '../vendor/three.module.js';
 import { VAL206 as V, LINE, GFX } from './config.js';
 import { STATION_X, STATION_HALF, X0, X_END, railYAt, railZAt, headingAt, buildArcTable, trackOffsetAt } from './track.js';
 import { buildTrain, spinWheels, setDoors, mergeStatic } from './train.js';
-import { buildStation, PSD } from './stations.js';
+import { buildStation, PSD, platformEdgeAt } from './stations.js';
+import { buildHall } from './hall.js';
+import { Obstacles, Surfaces } from './collide.js';
 import { buildWorld, buildLighting, sectionAt } from './world.js';
 import { buildTrack, trackMaterials } from './track.js';
 import { Line } from './sim.js';
@@ -60,115 +62,74 @@ let player = null;
 let worldMats = null;
 let lights = null;
 let stationsMeshes = [];
+let halls = [];
+let obstacles = null;
+let surfaces = null;
 let dust = null;
 
-// ─── Son (fichiers du dépôt d'origine) ────────────────────────────────────
+// ─── Son : moteurs, hacheurs et portes (cf. jeu/metro-sound-manager.js) ───
+import { TrainSound } from './trainsound.js';
+
 class Sound {
   constructor() {
+    this.engine = new TrainSound();
     this.enabled = false;
-    this.ctx = null;
-    this.buffers = {};
-    this.files = {
-      departH: '../src/sound/Hacheur-depart.mp3',
-      arriveeH: '../src/sound/Hacheur-arrivee.mp3',
-      doorOpen: '../src/sound/ouv_prt.mp3',
-      doorClose: '../src/sound/fer_prt.mp3',
-      buzzer: '../src/sound/buzzer.mp3',
-      fan: '../src/sound/ventilo.mp3',
-      brake: '../src/sound/Desserrage-frein.mp3',
-      roll: '../src/sound/50.mp3',
-    };
-    this.gainMaster = null;
+    this.noiseBuf = null;
+    this.nodes = new Map();
   }
+  get ctx() { return this.engine.ctx; }
+  get gainMaster() { return this.engine.master; }
+  get buffers() { return this.engine.buffers; }
   async init() {
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;                       // navigateur sans Web Audio
-      this.ctx = new AC();
-      this.gainMaster = this.ctx.createGain();
-      this.gainMaster.gain.value = 0.55;
-      this.gainMaster.connect(this.ctx.destination);
-    }
-    if (this.ctx.state === 'suspended') await this.ctx.resume();
-    this.enabled = true;                     // le son arrive dès le 1er fichier décodé
-    if (this.loading) return;
-    this.loading = true;
-    await Promise.all(Object.entries(this.files).map(async ([k, url]) => {
-      if (this.buffers[k]) return;
-      try {
-        const r = await fetch(url);
-        if (!r.ok) throw new Error(r.status);
-        const ab = await r.arrayBuffer();
-        this.buffers[k] = await this.ctx.decodeAudioData(ab);
-      } catch (e) { /* fichier absent : on ignore */ }
-    }));
-    this.loading = false;
+    const ok = await this.engine.init();
+    this.enabled = this.engine.ready;
+    return ok;
   }
-  // bruit blanc court, réutilisé pour les pas et les frottements
-  noise() {
-    if (this.noiseBuf || !this.ctx) return this.noiseBuf;
-    const n = Math.floor(this.ctx.sampleRate * 0.3);
-    const b = this.ctx.createBuffer(1, n, this.ctx.sampleRate);
-    const d = b.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
-    this.noiseBuf = b;
-    return b;
-  }
+  play(name, opts) { return this.engine.once({ out: this.engine.master }, name, (opts && opts.gain) || 0.7); }
+  stop(h) { try { h && h.stop && h.stop(); } catch (e) { } }
+  engineFor(ram) { return this.engine.attach(ram.train, { uuid: ram.train.name }); }
+  noise() { return this.engine.noise(0.3); }
 
-  // pas : bruit filtré + enveloppe courte (semelle sur le carrelage)
+  // pas : bruit filtré + enveloppe courte
   footstep(vol = 0.5, pitch = 1) {
-    if (!this.enabled || !this.ctx) return;
-    const buf = this.noise();
-    if (!buf) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
+    const ctx = this.ctx;
+    if (!this.enabled || !ctx) return;
+    if (!this.noiseBuf) this.noiseBuf = this.engine.noise(0.4);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
     src.playbackRate.value = pitch;
-    const bp = this.ctx.createBiquadFilter();
+    const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.value = 1050 * pitch;
     bp.Q.value = 0.9;
-    const g = this.ctx.createGain();
-    const t = this.ctx.currentTime;
+    const g = ctx.createGain();
+    const t = ctx.currentTime;
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(0.09 * vol, t + 0.008);
+    g.gain.linearRampToValueAtTime(0.10 * vol, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
-    src.connect(bp).connect(g).connect(this.gainMaster);
+    src.connect(bp).connect(g).connect(this.engine.master);
     src.start(t);
     src.stop(t + 0.14);
   }
 
-  // note de fermeture des portes (1500 Hz, deux impulsions), comme sur le réseau
+  // note de fermeture des portes (bip 1500 Hz, deux impulsions)
   doorChime(vol = 0.5) {
-    if (!this.enabled || !this.ctx) return;
-    const t0 = this.ctx.currentTime;
-    [0, 0.19].forEach((off, i) => {
-      const o = this.ctx.createOscillator();
+    const ctx = this.ctx;
+    if (!this.enabled || !ctx) return;
+    const t0 = ctx.currentTime;
+    [0, 0.20].forEach(off => {
+      const o = ctx.createOscillator();
       o.type = 'sine';
       o.frequency.value = 1500;
-      const g = this.ctx.createGain();
+      const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t0 + off);
-      g.gain.linearRampToValueAtTime(0.075 * vol, t0 + off + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + off + 0.13);
-      o.connect(g).connect(this.gainMaster);
+      g.gain.linearRampToValueAtTime(0.07 * vol, t0 + off + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + off + 0.14);
+      o.connect(g).connect(this.engine.master);
       o.start(t0 + off);
-      o.stop(t0 + off + 0.15);
-      void i;
+      o.stop(t0 + off + 0.16);
     });
   }
-
-  play(name, { loop = false, gain = 1, rate = 1 } = {}) {
-    if (!this.enabled || !this.ctx || !this.buffers[name]) return null;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.buffers[name];
-    src.loop = loop;
-    src.playbackRate.value = rate;
-    const g = this.ctx.createGain();
-    g.gain.value = gain;
-    src.connect(g).connect(this.gainMaster);
-    src.start();
-    return { src, g };
-  }
-  stop(handle) { if (handle) { try { handle.src.stop(); } catch (e) { } } }
 }
 const sound = new Sound();
 
@@ -209,13 +170,85 @@ async function boot() {
   scene.add(trackGroup);
   scene.traverse(o => { if (o.isPoints) dust = o; });
 
-  progress(0.5, 'Construction des stations et des portes palières…');
+  // ─── Collisions : obstacles du monde (bâtiments, mobilier, piles) ──────
+  obstacles = new Obstacles(24);
+  surfaces = new Surfaces();
+  scene.traverse(o => {
+    if (!o.isMesh || o.isInstancedMesh) return;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (!m) return;
+    const b = new THREE.Box3().setFromObject(o);
+    if (!isFinite(b.min.x) || !isFinite(b.max.x)) return;
+    const h = b.max.y - b.min.y;
+    const w = b.max.x - b.min.x, d = b.max.z - b.min.z;
+    if (h < 0.9 || h > 80) return;              // le sol et les nuages ne bloquent pas
+    if (w * d > 12000) return;                  // trop gros : décor, pas obstacle
+    if (m.transparent && m.opacity < 0.6) return;
+    obstacles.add(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, m.name || '');
+  });
+
+  progress(0.55, 'Construction des bâtiments voyageurs (hall, escaliers, parvis)…');
+  LINE.stations.forEach((st, i) => {
+    const H = buildHall(i);
+    H.group.position.set(STATION_X[i], railYAt(STATION_X[i]), railZAt(STATION_X[i]));
+    H.group.rotation.y = headingAt(STATION_X[i]);
+    scene.add(H.group);
+    // les obstacles sont exprimés dans le repère de la station → on les replace
+    const hd = headingAt(STATION_X[i]);
+    const c = Math.cos(hd), s = Math.sin(hd);
+    const ox = STATION_X[i], oy = railYAt(STATION_X[i]), oz = railZAt(STATION_X[i]);
+    H.obstacles.forEach(o => {
+      // on transforme les 8 coins (approximation par la boîte englobante)
+      let mnx = Infinity, mny = Infinity, mnz = Infinity, mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
+      for (const x of [o.min[0], o.max[0]]) for (const y of [o.min[1], o.max[1]]) for (const z of [o.min[2], o.max[2]]) {
+        const wx = ox + x * c + z * s;
+        const wz = oz - x * s + z * c;
+        const wy = oy + y;
+        mnx = Math.min(mnx, wx); mxx = Math.max(mxx, wx);
+        mny = Math.min(mny, wy); mxy = Math.max(mxy, wy);
+        mnz = Math.min(mnz, wz); mxz = Math.max(mxz, wz);
+      }
+      obstacles.add(mnx, mny, mnz, mxx, mxy, mxz, 'hall');
+    });
+    // surfaces marchables (repère station → monde)
+    H.surfaces.forEach(sf => {
+      // rectangle aligné sur la station : on le convertit grossièrement en
+      // boîte monde (les stations ont un cap très faible)
+      let mnx = Infinity, mnz = Infinity, mxx = -Infinity, mxz = -Infinity;
+      for (const x of [sf.x0, sf.x1]) for (const z of [sf.z0, sf.z1]) {
+        const wx = ox + x * c + z * s;
+        const wz = oz - x * s + z * c;
+        mnx = Math.min(mnx, wx); mxx = Math.max(mxx, wx);
+        mnz = Math.min(mnz, wz); mxz = Math.max(mxz, wz);
+      }
+      surfaces.add(mnx, mxx, mnz, mxz, oy + sf.y,
+        sf.gx * c - sf.gz * s, sf.gx * s + sf.gz * c, sf.tag);
+    });
+    halls.push(H);
+  });
+
+  progress(0.6, 'Construction des stations et des portes palières…');
   await frame();
   LINE.stations.forEach((st, i) => {
     const g = buildStation(st, i);
     scene.add(g);
     stationsMeshes.push(g);
+    // ─── le quai est une surface marchable ───
+    const sx = STATION_X[i], rz = railZAt(sx), ry = railYAt(sx);
+    const edge = platformEdgeAt(sx);
+    const half = LINE.platformLength / 2 - 0.4;
+    if (st.theme === 'souterrain') {
+      [-1, 1].forEach(k => {
+        surfaces.add(sx - half, sx + half, rz + k * edge, rz + k * (edge + 3.1), ry + 1.02, 0, 0, 'platform');
+      });
+    } else {
+      surfaces.add(sx - half, sx + half, rz - edge, rz + edge, ry + 1.02, 0, 0, 'platform');
+    }
+    // parvis / accès : la prairie reste praticable, le quai n'est atteignable
+    // que par le hall (ou par les extrémités du quai)
   });
+  // indexation spatiale des surfaces marchables (accès rapide dans la boucle)
+  surfaces.buildIndex(8);
 
   // La géométrie statique est figée : on compile les programmes WebGL et on
   // envoie les buffers au GPU pendant l'écran de chargement (évite les à-coups).
@@ -226,6 +259,7 @@ async function boot() {
     scene, line, rams,
     stations: line.stations,
     stationGroups: stationsMeshes,
+    obstacles, surfaces, halls,
   });
   player.spawn(0);
 
@@ -402,8 +436,7 @@ function syncScene(dt) {
     spinWheels(group, dx);
     // portes
     setDoors(group, t.doorCommand ? 1 : 0);
-    // son de roulement + annonces (départ, portes, frein)
-    syncRollSound(rams[i], dt);
+    // sonorisation de la rame (hacheur, moteurs, portes)
     syncEventSounds(rams[i], i);
   }
   // portes palières
@@ -457,39 +490,19 @@ function tickBanner(dt) {
   }
 }
 
-// ─── Sons d'exploitation (départ, portes, desserrage de frein) ────────────
+// ─── Sons d'exploitation : hacheurs, moteurs, portes (spatialisés) ───────
 function syncEventSounds(r, i) {
-  const t = r.train, e = r.sound;
-  if (!sound.enabled) { e.prevState = t.state; e.prevDoor = t.doorCommand; return; }
-  const near = rams[state.focus] === r;
-  const vol = near ? 1 : 0.28;              // les autres rames sont plus lointaines
-  // portes : ouverture / fermeture
-  if (t.doorCommand !== e.prevDoor) {
-    if (t.doorCommand) sound.play('doorOpen', { gain: 0.85 * vol });
-    else sound.play('doorClose', { gain: 0.8 * vol });
-  }
-  // départ : desserrage de frein + note de départ (Hacheur)
-  if (e.prevState === 'DWELL' && t.state === 'RUNNING') {
-    sound.play('brake', { gain: 0.55 * vol });
-    setTimeout(() => sound.play('departH', { gain: 0.7 * vol }), 420);
-  }
-  // arrivée : hacheur d'arrivée + frein
-  if (e.prevState === 'RUNNING' && t.state === 'DWELL') {
-    sound.play('arriveeH', { gain: 0.55 * vol });
-  }
-  // carillon ~2 s avant la fermeture des portes
-  if (t.state === 'DWELL' && t.timer > 0 && t.timer < 3.2 && !e.chimed) {
-    e.chimed = true;
-    const near = rams[state.focus] === r || (player && player.mode === 'train' && player.trainIdx === i);
-    sound.doorChime(near ? 1 : 0.25);
-  }
-  if (t.state !== 'DWELL') e.chimed = false;
-  // rebroussement
-  if (e.prevState !== 'SHUNT' && t.state === 'SHUNT') {
-    sound.play('buzzer', { gain: 0.7 * vol });
-  }
-  e.prevState = t.state;
-  e.prevDoor = t.doorCommand;
+  if (!sound.enabled) return;
+  if (!r.engine) { r.engine = sound.engineFor(r); if (!r.engine) return; }
+  // distance entre l'auditeur (le voyageur) et la rame, et cloisonnement
+  const t = r.train;
+  const eye = player ? player.pos : camera.position;
+  const dx = t.x - eye.x, dz = railZAt(t.x) - eye.z;
+  const camDist = Math.hypot(dx, dz);
+  const inside = !!(player && player.mode === 'train' && player.trainIdx === i);
+  const tunnel = sectionAt(t.x) === 'tunnel';
+  sound.engine.update(r.engine, { camDist, inside, tunnel });
+  void r.sound.prevState; void r.sound.prevDoor;
 }
 
 // ─── Pas du voyageur ─────────────────────────────────────────────────────
@@ -504,21 +517,6 @@ function syncFootsteps() {
       const run = player.speed > AVATAR.walk + 0.3;
       sound.footstep(run ? 0.9 : 0.6, run ? 1.12 : 0.94);
     }
-  }
-}
-
-// ─── Son de roulement ────────────────────────────────────────────────────
-function syncRollSound(r, dt) {
-  const t = r.train;
-  const v = Math.abs(t.v);
-  const gain = Math.min(0.5, v / 40);
-  if (!r.sound.roll && v > 1.5) {
-    r.sound.roll = sound.play('roll', { loop: true, gain: 0.0 });
-  }
-  if (r.sound.roll) {
-    r.sound.roll.g.gain.value = gain;
-    r.sound.roll.src.playbackRate.value = 0.7 + v / 26;
-    if (v < 0.4) { sound.stop(r.sound.roll); r.sound.roll = null; }
   }
 }
 
@@ -537,12 +535,20 @@ function animate(now) {
   syncScene(dt);
   if (player) {
     const input = {
-      forward: !!(state.keys['KeyW'] || state.keys['ArrowUp'] || state.keys['KeyZ']),
-      back: !!(state.keys['KeyS'] || state.keys['ArrowDown']),
-      left: !!(state.keys['KeyA'] || state.keys['ArrowLeft'] || state.keys['KeyQ']),
-      right: !!(state.keys['KeyD'] || state.keys['ArrowRight']),
+      forward: !!(state.keys['KeyW'] || state.keys['KeyZ']),
+      back: !!(state.keys['KeyS']),
+      left: !!(state.keys['KeyA'] || state.keys['KeyQ']),
+      right: !!(state.keys['KeyD']),
+      sit: !!state.keys['KeyS'],
       run: !!(state.keys['ShiftLeft'] || state.keys['ShiftRight']),
     };
+    // regard au clavier (flèches) : complète la souris
+    if (player && (state.camMode === 'person' || state.camMode === 'person3')) {
+      const lookX = (state.keys['ArrowRight'] ? 1 : 0) - (state.keys['ArrowLeft'] ? 1 : 0);
+      const lookY = (state.keys['ArrowUp'] ? 1 : 0) - (state.keys['ArrowDown'] ? 1 : 0);
+      if (lookX) player.yaw -= lookX * dtReal * 1.9;
+      if (lookY) player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch + lookY * dtReal * 1.4));
+    }
     if (state.camMode === 'person' || state.camMode === 'person3') player.update(dtReal, input);
     else player.update(0, input);
     if (player.mode === 'train' && player.trainIdx >= 0) state.focus = player.trainIdx;
@@ -650,15 +656,14 @@ function setupUI() {
       await sound.init();
       $('btnSound').classList.add('on');
       $('btnSound').textContent = '♪';
+      sound.engine.setMuted(false);
     } else {
       sound.enabled = false;
-      if (sound.gainMaster) sound.gainMaster.gain.value = 0;
+      sound.engine.setMuted(true);
       $('btnSound').classList.remove('on');
       $('btnSound').textContent = '♪̸';
-      rams.forEach(r => { if (r.sound.roll) { sound.stop(r.sound.roll); r.sound.roll = null; } });
       return;
     }
-    if (sound.gainMaster) sound.gainMaster.gain.value = 0.55;
   };
   $('speedUp').onclick = () => { state.timeScale = Math.min(8, state.timeScale * 2); $('timeScale').textContent = '×' + state.timeScale; };
   $('speedDown').onclick = () => { state.timeScale = Math.max(0.25, state.timeScale / 2); $('timeScale').textContent = '×' + state.timeScale; };
@@ -697,7 +702,11 @@ function setupUI() {
   window.addEventListener('pointerup', () => state.mouseDown = false);
 
   // clavier : touches maintenues (déplacement du voyageur)
-  window.addEventListener('keydown', e => { state.keys[e.code] = true; });
+  window.addEventListener('keydown', e => {
+    state.keys[e.code] = true;
+    // pause : on n'empêche pas Echap
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  });
   window.addEventListener('keyup', e => { state.keys[e.code] = false; });
   window.addEventListener('blur', () => { state.keys = {}; });
 
@@ -716,6 +725,10 @@ function setupUI() {
       player.alight();
       state.camMode = 'person';
       markCam('person');
+    } else if (player.seated) {
+      player.standUp();
+    } else if (player.canSit()) {
+      player.sit();
     }
   });
   // caméra : F = basculer première / troisième personne
@@ -740,8 +753,6 @@ function setupUI() {
     }
     if (e.key === 'c') { state.camMode = 'chase'; }
     if (e.key === 'g') { state.camMode = 'person'; }
-    if (e.key === 'v') { state.camMode = 'cab'; }
-    if (e.key === 'b') { state.camMode = 'side'; }
     if (e.key === 'p') { state.camMode = 'platform'; }
     if (e.key === 'a') { state.camMode = 'aerial'; }
     if (e.key === ' ') { state.paused = !state.paused; e.preventDefault(); }
@@ -785,17 +796,26 @@ function updateHUD(dt) {
   const t = r.train;
   el.clock.textContent = fmtTime(line.time);
   // panneau « voyageur »
-  if (el.you) {
-    if (player && player.mode === 'train') {
-      el.youName.textContent = 'À bord';
+  if (el.you && player) {
+    const st = line.stations[player.stIdx];
+    const inHall = halls[player.stIdx] && Math.abs(player.pos.z - railZAt(player.pos.x) - 0) >= 0
+      && player.pos.y > railYAt(player.pos.x) + 1.0;
+    if (player.mode === 'train') {
+      el.youName.textContent = player.seated ? 'Assis dans la rame' : 'Debout dans la rame';
       el.youNext.textContent = t.state === 'DWELL'
-        ? `Station ${line.stations[player.stIdx] ? line.stations[player.stIdx].name : ''}`
+        ? `À quai · ${st ? st.name : ''}`
         : (t.nextStation && t.nextStation.name ? `Prochaine : ${t.nextStation.name}` : 'En ligne');
-    } else if (player) {
-      const st = line.stations[player.stIdx];
+    } else if (player.pos.y > (st ? railYAt(st.x) : 0) + 0.6) {
       el.youName.textContent = 'Sur le quai';
       el.youNext.textContent = st ? st.name : '—';
+    } else if (st && Math.abs(player.pos.x - st.x) < 40) {
+      el.youName.textContent = 'Dans la station';
+      el.youNext.textContent = st.name;
+    } else {
+      el.youName.textContent = 'En marche';
+      el.youNext.textContent = st ? `vers ${st.name}` : '—';
     }
+    void inHall;
   }
   el.trainName.textContent = t.name;
   el.nextStation.textContent = t.nextStation ? (t.nextStation.name || 'Terminus') : '—';
@@ -845,6 +865,9 @@ function updateHUD(dt) {
 
 // ─── Exposition pour le débogage / les captures automatiques ──────────────
 window.__val3d = { THREE, scene, camera, renderer, line, rams, state, stationsMeshes, lights,
+  get obstacles() { return obstacles; },
+  get surfaces() { return surfaces; },
+  get halls() { return halls; },
   get player() { return player; },
   setCamera(mode, focus) { if (focus != null) state.focus = focus; state.camMode = mode; } };
 

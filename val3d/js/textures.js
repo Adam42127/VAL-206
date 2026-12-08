@@ -59,7 +59,7 @@ export function trainFloorTex() {
       ctx.fillStyle = `rgba(${v},${v + 3},${v + 6},${0.35 + rand() * 0.4})`;
       ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
     }
-    // joints de lino (lés de 1 m)
+    // lés du lino (joints longitudinaux)
     ctx.strokeStyle = 'rgba(32,36,40,0.45)'; ctx.lineWidth = 2;
     for (let i = 0; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(i * S / 2, 0); ctx.lineTo(i * S / 2, S); ctx.stroke(); }
     // bande podotactile continue au centre de la coursive
