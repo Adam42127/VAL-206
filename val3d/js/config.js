@@ -26,7 +26,7 @@ export const VAL206 = {
   roofShoulder:      2.90,   // m, naissance du galbe de toit
   interiorWidth:     1.96,   // m
   interiorHeight:    2.045,  // m
-  ceilingHeight:     2.80,   // m
+  ceilingHeight:     2.98,   // m (2,03 m au-dessus du plancher)
 
   // Portes voyageurs : 3 par caisse et par face (12 au total sur la rame)
   doorWidth:         1.30,   // m
@@ -36,8 +36,8 @@ export const VAL206 = {
   doorsTotal:        12,
 
   // Fenêtres (grandes baies du VAL 206)
-  windowSill:        1.62,   // m
-  windowTop:         2.72,   // m
+  windowSill:        1.72,   // m
+  windowTop:         2.74,   // m
   sideWindowWidth:   1.50,   // m entre portes
   endWindowWidth:    1.30,   // m aux extrémités de caisse
   frontWindowWidth:  1.05,   // m, baie avant côté salle

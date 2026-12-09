@@ -17,11 +17,13 @@ const hex = n => '#' + n.toString(16).padStart(6, '0');
 // ─── Constantes de forme ────────────────────────────────────────────────────
 const HALF = V.bodyLength / 2;            // 6.20 m
 const NOSE_START = HALF - 1.55;           // début du galbe avant
-const WS = 2.85;                          // haut de vitre / bas du bandeau supérieur
-export const WALL_TOP = 2.85;
+const WS = 2.86;                          // haut de vitre / bas du bandeau supérieur
+export const WALL_TOP = 2.86;
 export const BODY_BOTTOM = 0.80;
-export const GLASS_Y0 = 1.62;
-export const GLASS_Y1 = 2.62;
+// Baies : l'allège est à 0,77 m au-dessus du plancher (le haut de vitre
+// passe au-dessus de l'œil d'un adulte debout, comme dans la rame réelle)
+export const GLASS_Y0 = 1.72;
+export const GLASS_Y1 = 2.74;
 const ROOF_R = [0.62, 0.40];              // demi-axes du galbe de toit (z, y)
 
 // Demi-largeur de caisse à l'abscisse x (rétrécissement du nez)
@@ -161,7 +163,7 @@ function loft(xs, profileFn, uvFn) {
 function lowerPanelTexture(carNumber) {
   return tex('lower' + carNumber, () => {
     const W = 1024, H = 256;                  // 12,40 m × 0,82 m
-    const yTop = 1.62, yBot = 0.80;
+    const yTop = 1.72, yBot = 0.80;
     const c = makeCanvas(W, H);
     const ctx = c.getContext('2d');
     const mToPx = W / V.bodyLength;
@@ -521,8 +523,8 @@ function buildPillars(m, openings) {
     for (const op of openings) {
       if (op.type !== 'door') continue;
       const z2 = side * (halfWidthAt(op.center) - 0.02);
-      const lint = new THREE.Mesh(new THREE.BoxGeometry(op.x1 - op.x0 + 0.10, WS - 2.72 + 0.02, 0.06), m.header);
-      lint.position.set(op.center, (WS + 2.72) / 2, z2);
+      const lint = new THREE.Mesh(new THREE.BoxGeometry(op.x1 - op.x0 + 0.10, WS - 2.74 + 0.02, 0.06), m.header);
+      lint.position.set(op.center, (WS + 2.74) / 2, z2);
       group.add(lint);
     }
     // allèges sous les fenêtres
@@ -626,7 +628,7 @@ function doorMaterial(baseMat, uniforms) {
 function buildDoors(m, openings, uniforms) {
   const frameGeos = [], glassGeos = [], steelGeos = [];
   const leafW = V.doorWidth / 2 - 0.008;
-  const y0 = 0.905, y1 = 2.72, cy = (y0 + y1) / 2;
+  const y0 = 0.905, y1 = 2.74, cy = (y0 + y1) / 2;
   const push = (arr, g, dx, dz) => {
     const pos = g.attributes.position;
     const n = pos.count;
@@ -1036,11 +1038,11 @@ function buildInterior(m) {
     low.position.set(0, 1.30, s * (halfInt - 0.012));
     g.add(low);
     const up = new THREE.Mesh(new THREE.BoxGeometry(L - 0.12, 0.12, 0.025), m.interiorWall);
-    up.position.set(0, 2.79, s * (halfInt - 0.012));
+    up.position.set(0, V.ceilingHeight - 0.14, s * (halfInt - 0.012));
     g.add(up);
     // joue de pavillon cintrée (raccord paroi / plafond, comme sur les VAL)
     const cheek = new THREE.Mesh(new THREE.BoxGeometry(L - 0.12, 0.34, 0.03), m.interiorWall);
-    cheek.position.set(0, 2.62, s * (halfInt - 0.055));
+    cheek.position.set(0, 2.66, s * (halfInt - 0.055));
     cheek.rotation.x = s * 0.62;
     g.add(cheek);
   });
