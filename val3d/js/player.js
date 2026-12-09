@@ -404,14 +404,29 @@ export class Player {
     const len = Math.hypot(dx, dz);
     if (len > 1e-4) { dx /= len; dz /= len; }
     const step = targetSpeed * dt;
-    const nx = this.pos.x + dx * step;
-    const nz = this.pos.z + dz * step;
+    let nx = this.pos.x + dx * step;
+    let nz = this.pos.z + dz * step;
 
     // franchissement : pente douce, on peut monter un talus / des marches
-    const gy = this.groundAt(nx, nz);
-    const curGy = this.groundAt(this.pos.x, this.pos.z);
-    const climb = gy - curGy;
-    const okClimb = climb <= AVATAR.stepUp + step * 1.2 || gy - this.pos.y <= AVATAR.stepUp;
+    // (la hauteur de référence est celle des pieds : on n'est pas aimanté aux
+    //  passerelles situées au-dessus de nos têtes)
+    const gy = this.groundAt(nx, nz, this.pos.y + 0.05, AVATAR.stepUp);
+    const climb = gy - this.pos.y;
+    const okClimb = climb <= AVATAR.stepUp + 0.05 || gy - this.pos.y <= AVATAR.stepUp;
+    // falaise : on ne descend pas de plus de 1,2 m d'un pas (bord de quai,
+    // trémie) — on contourne l'obstacle plutôt que de s'arrêter net
+    const cliff = this.pos.y - gy > 1.2;
+    if (cliff) {
+      // on essaie les deux directions perpendiculaires avant de renoncer
+      let slid = false;
+      for (const sgn of [1, -1]) {
+        const sx = this.pos.x - dz * step * sgn;
+        const sz = this.pos.z + dx * step * sgn;
+        const sy = this.groundAt(sx, sz, this.pos.y + 0.05, AVATAR.stepUp);
+        if (this.pos.y - sy <= 1.2) { nx = sx; nz = sz; slid = true; break; }
+      }
+      if (!slid) { nx = this.pos.x; nz = this.pos.z; }
+    }
     const target = new THREE.Vector3(nx, okClimb ? gy : this.pos.y, nz);
     resolveObstacles(this.obstacles, target, AVATAR.radius, (okClimb ? gy : this.pos.y), AVATAR.height);
     // on reste dans les limites du monde
@@ -435,6 +450,7 @@ export class Player {
     // escalier) dès qu'elle est atteignable d'un pas
     const g2 = this.groundAt(this.pos.x, this.pos.z, this.pos.y + 0.05, AVATAR.stepUp);
     if (g2 > this.pos.y - 0.55) this.pos.y = g2;
+    else this.pos.y = Math.max(g2, this.pos.y - 12 * dt);   // chute douce
     this.speed = Math.hypot(this.pos.x - prev.x, this.pos.z - prev.z) / Math.max(1e-4, dt);
     this.blocked = this.speed < 0.05 && moving;
     this.group.position.copy(this.pos);

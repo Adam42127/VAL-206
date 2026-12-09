@@ -435,6 +435,29 @@ export function ledBoardTex(lines = ['PROCHAIN PASSAGE', '1 mn 30']) {
   return canvasTexture(c);
 }
 
+// ─── Bandeau large (8:1) : messages de la ligne de contrôle ───────────────
+export function bannerTex(title, sub = '', color = '#ffd94a') {
+  const W = 1024, H = 128;
+  const c = makeCanvas(W, H);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#0a0c0e'; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#20252a'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, W - 6, H - 6);
+  // pastille de ligne
+  ctx.fillStyle = '#f0c419'; ctx.fillRect(22, 40, 48, 48);
+  ctx.fillStyle = '#0a0c0e'; ctx.font = 'bold 34px Helvetica, Arial'; ctx.textAlign = 'center';
+  ctx.fillText('1', 46, 76);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = color;
+  ctx.font = 'bold 44px Helvetica, Arial';
+  ctx.fillText(title, 88, 66);
+  if (sub) {
+    ctx.fillStyle = '#9aa2a8';
+    ctx.font = '24px Helvetica, Arial';
+    ctx.fillText(sub, 88, 102);
+  }
+  return canvasTexture(c);
+}
+
 // ─── Plan de ligne (schéma) ────────────────────────────────────────────────
 export function lineMapTex() {
   return memo('linemap', () => {
